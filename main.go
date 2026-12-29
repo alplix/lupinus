@@ -28,13 +28,8 @@ var iconPNG []byte
 //go:embed build/windows/icon.ico
 var iconICO []byte
 
-// main calls wails.Run directly as the program's primary blocking call —
-// deliberately NOT wrapped inside systray.Run (cardinalby/go-systray's own
-// blocking event loop). `wails build` generates bindings by compiling and
-// actually running this binary; if the program never reaches a point where
-// it can exit on its own, that step hangs forever. The system tray is
-// instead started from App.startup (see app.go's startTray), once Wails
-// itself is already driving the process.
+// main lets Wails own the application event loop. App.startup initializes
+// the tray only when the desktop app runs, not during binding generation.
 func main() {
 	app := NewApp()
 

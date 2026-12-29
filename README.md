@@ -19,7 +19,7 @@ viewer — no browser tab, no Electron, just a small native window built with
 | Area | What you can do |
 |---|---|
 | **Protocols** | VNC (RFB 3.3 / 3.7 / 3.8) and RDP, from one app |
-| **VNC security** | None, VNC Authentication, and Apple Remote Desktop (username + password) — which is what macOS Screen Sharing uses |
+| **VNC security** | None, VNC Authentication, Apple Remote Desktop, and VeNCrypt X509Plain (WayVNC username + password over TLS) |
 | **VNC encodings** | Raw, CopyRect, ZRLE and Tight (with JPEG), plus DesktopSize and Cursor pseudo-encodings |
 | **RDP** | TLS with trust-on-first-use certificate pinning, NLA / CredSSP sign-in, GDI drawing orders, two-way clipboard |
 | **Slow links** | Colour depth (32 / 16 / 8-bit) tunes itself to the connection, only changed pixels reach the viewer, and pointer traffic is coalesced — see [Adaptive quality](#adaptive-quality) |
@@ -57,6 +57,13 @@ Every release is built by GitHub Actions and published with `SHA256SUMS.txt`.
    config file — or just **Quick Connect** without saving anything.
 3. Once connected, use the viewer toolbar to switch scaling modes, sync your clipboard, send
    Ctrl+Alt+Del, or switch theme.
+
+For WayVNC with VeNCrypt enabled, enter your VNC username and password. On first connect,
+compare the SHA-256 fingerprint in Lupinus (ignoring case and colon separators) with the output
+of `openssl x509 -in /path/to/tls_cert.pem -noout -fingerprint -sha256` on the server. Approve it
+only if it matches. Lupinus pins that certificate and requires VeNCrypt on future connections
+to the same address. If you legitimately replace the certificate, forget the old pin in Settings
+before reconnecting.
 
 Connection metadata is stored in the OS config directory (`~/.config/lupinus` on Linux,
 `%APPDATA%\lupinus` on Windows, `~/Library/Application Support/lupinus` on macOS).
@@ -131,7 +138,7 @@ different places, everything else is derived from it.
 
 Not yet implemented — contributions welcome:
 
-- Hextile encoding and VeNCrypt / TLS for VNC
+- Hextile encoding and additional VeNCrypt subtypes
 - File transfer
 - Multi-monitor / multi-display sessions
 - Audio redirection

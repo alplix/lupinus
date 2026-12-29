@@ -1,13 +1,15 @@
 package rfb
 
 import (
+	"context"
 	"fmt"
+	"slices"
 )
 
-// handshake performs version negotiation, security (None or VNC
-// Authentication), ClientInit/ServerInit, and sends the initial
-// SetPixelFormat + SetEncodings. See RFC 6143 §7.1–7.4.
-func (c *Client) handshake(username, password string) error {
+// handshake negotiates RFB version and security, exchanges ClientInit/ServerInit,
+// and sends the initial SetPixelFormat and SetEncodings. See RFC 6143 §7.1–7.4.
+func (c *Client) handshake(ctx context.Context, host string, opts DialOptions) error {
+	username, password := opts.Username, opts.Password
 	serverMajor, serverMinor, err := c.readProtocolVersion()
 	if err != nil {
 		return err
@@ -26,7 +28,7 @@ func (c *Client) handshake(username, password string) error {
 		return err
 	}
 
-	chosen, err := c.negotiateSecurity(major, minor, username, password)
+	chosen, err := c.negotiateSecurity(major, minor, opts)
 	if err != nil {
 		return err
 	}
@@ -40,12 +42,14 @@ func (c *Client) handshake(username, password string) error {
 		if err := c.performARDAuth(username, password); err != nil {
 			return err
 		}
+	case secVeNCrypt:
+		if err := c.performVeNCrypt(ctx, host, opts); err != nil {
+			return err
+		}
 	}
 
-	// Unlike secNone, both secVNCAuth and secARD produce an actual
-	// authentication attempt the server reports success/failure on, even
-	// under RFB 3.7 (which otherwise skips SecurityResult entirely).
-	sendResult := chosen == secVNCAuth || chosen == secARD || (major == 3 && minor == 8)
+	// Authenticated modes receive a result even under RFB 3.7.
+	sendResult := chosen != secNone || (major == 3 && minor == 8)
 	if sendResult {
 		result, err := readUint32(c.r)
 		if err != nil {
@@ -96,8 +100,12 @@ func (c *Client) readProtocolVersion() (major, minor int, err error) {
 	return major, minor, nil
 }
 
-func (c *Client) negotiateSecurity(major, minor int, username, password string) (uint8, error) {
+func (c *Client) negotiateSecurity(major, minor int, opts DialOptions) (uint8, error) {
+	username, password := opts.Username, opts.Password
 	if major == 3 && minor == 3 {
+		if opts.RequireVeNCrypt {
+			return 0, protoErrf("this server was trusted with VeNCrypt but no longer offers it")
+		}
 		// RFB 3.3: the server dictates the security type directly.
 		secType, err := readUint32(c.r)
 		if err != nil {
@@ -113,6 +121,9 @@ func (c *Client) negotiateSecurity(major, minor int, username, password string) 
 				return 0, err
 			}
 			return 0, &AuthError{Reason: string(reason)}
+		}
+		if secType != secNone && secType != secVNCAuth {
+			return 0, protoErrf("unsupported RFB 3.3 security type %d", secType)
 		}
 		return uint8(secType), nil
 	}
@@ -139,6 +150,13 @@ func (c *Client) negotiateSecurity(major, minor int, username, password string) 
 		return 0, err
 	}
 
+	if opts.RequireVeNCrypt {
+		if !slices.Contains(offered, secVeNCrypt) {
+			return 0, protoErrf("this server was trusted with VeNCrypt but no longer offers it")
+		}
+		return secVeNCrypt, writeUint8(c.w, secVeNCrypt)
+	}
+
 	var chosen uint8
 	for _, t := range offered {
 		if t == secVNCAuth && password != "" {
@@ -156,6 +174,9 @@ func (c *Client) negotiateSecurity(major, minor int, username, password string) 
 				break
 			}
 		}
+	}
+	if chosen == 0 && slices.Contains(offered, secVeNCrypt) {
+		chosen = secVeNCrypt
 	}
 	if chosen == 0 {
 		for _, t := range offered {

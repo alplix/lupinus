@@ -101,7 +101,7 @@ const state = {
   // QuickConnect() resolves.
   viewers: [],
   activeViewerId: null, // localId of the viewer tab currently shown
-  trustedCerts: [], // "host:port" addresses with a pinned RDP TLS certificate
+  trustedCerts: [], // RDP and VeNCrypt endpoints with pinned TLS certificates
 }
 
 // Per-session canvas/WebSocket handles, keyed by localId — deliberately
@@ -375,12 +375,8 @@ function renderSettingsPage() {
   `
 }
 
-// RDP's TLS layer is trust-on-first-use (see internal/store's doc
-// comment) — the first certificate seen for a server is pinned, and a
-// later mismatch is treated as a hard error rather than silently
-// re-trusting it. This card is only shown once at least one server has
-// been pinned, and lets the user clear a stale pin (e.g. after a
-// legitimate server reinstall) without editing the config file by hand.
+// RDP and VeNCrypt reject mismatches against pinned TLS certificates.
+// Settings lets the user clear a stale pin after a legitimate server change.
 function renderTrustedCertsCard() {
   if (state.trustedCerts.length === 0) return ''
   return `

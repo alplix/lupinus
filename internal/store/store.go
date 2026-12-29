@@ -27,7 +27,7 @@ type Connection struct {
 	Protocol string `json:"protocol,omitempty"` // "vnc" | "rdp" — empty means "vnc" (pre-v0.2.0 saves)
 	Host     string `json:"host"`
 	Port     int    `json:"port"`
-	Username string `json:"username,omitempty"` // RDP only
+	Username string `json:"username,omitempty"`
 	ColorTag string `json:"colorTag,omitempty"`
 	LastUsed string `json:"lastUsed,omitempty"` // RFC 3339, empty if never connected
 }
@@ -38,12 +38,8 @@ type fileData struct {
 	VNCQuality  string       `json:"vncQuality,omitempty"` // "balanced" | "quality" | "bandwidth" — see internal/rfb's DialOptions doc comment
 	Language    string       `json:"language,omitempty"`   // ISO 639-1 code matching one of frontend/src/locales/*.json; empty means "let the frontend auto-detect from the OS/webview locale"
 
-	// TrustedCerts implements trust-on-first-use for RDP's TLS layer,
-	// which almost always presents a self-signed certificate — there's no
-	// CA chain to verify against, so instead the first certificate seen
-	// for a given "host:port" is pinned, and every later connection must
-	// match it exactly (same idea as SSH's known_hosts). Keyed by address,
-	// value is the SHA-256 fingerprint of the leaf certificate, hex-encoded.
+	// TrustedCerts pins SHA-256 leaf fingerprints (hex-encoded). Keys
+	// are host:port for RDP and vnc://host:port for VeNCrypt.
 	TrustedCerts map[string]string `json:"trustedCerts,omitempty"`
 }
 
@@ -245,21 +241,32 @@ func (s *Store) VerifyOrTrustCertificate(addr, fingerprint string) error {
 	existing, known := s.data.TrustedCerts[addr]
 	if !known {
 		s.data.TrustedCerts[addr] = fingerprint
-		return s.persistLocked()
+		if err := s.persistLocked(); err != nil {
+			delete(s.data.TrustedCerts, addr)
+			return err
+		}
+		return nil
 	}
 	if existing != fingerprint {
 		return fmt.Errorf(
-			"the TLS certificate for %s does not match the one trusted on first connect (expected %s…, got %s…) — "+
+			"the TLS certificate for %s does not match the one trusted on first connect (expected %.16s…, got %.16s…) — "+
 				"this happens if the server was reinstalled, but can also mean a man-in-the-middle attack. "+
 				"If you're certain the change is expected, forget the old certificate in Settings and reconnect",
-			addr, existing[:16], fingerprint[:16],
+			addr, existing, fingerprint,
 		)
 	}
 	return nil
 }
 
-// TrustedCertificates lists every "host:port" address with a pinned
-// certificate, for display/management in Settings.
+// HasTrustedCertificate reports whether a pin exists for the given key.
+func (s *Store) HasTrustedCertificate(addr string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.data.TrustedCerts[addr]
+	return ok
+}
+
+// TrustedCertificates lists the address keys for pinned certificates.
 func (s *Store) TrustedCertificates() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

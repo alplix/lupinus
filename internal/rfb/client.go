@@ -45,16 +45,15 @@ const farLinkRTT = 80 * time.Millisecond
 
 // DialOptions configures a Client connection.
 type DialOptions struct {
-	// Password for VNC Authentication or Apple Remote Desktop (secARD).
-	// Leave empty if the server offers (and Lupinus should accept) the
-	// None security type.
-	Password string
-	// Username for Apple Remote Desktop authentication (see ard.go) —
-	// macOS's Screen Sharing server requires this whenever it's set to
-	// log in as a real user account rather than accept a shared VNC
-	// password. Ignored for every other security type: plain VNC
-	// Authentication has no concept of a username.
+	// Username is used for Apple Remote Desktop and VeNCrypt X509Plain.
+	// Standard VNC Authentication only uses Password.
 	Username string
+	Password string
+	// VerifyCertificate authenticates a VeNCrypt leaf by its hex SHA-256
+	// fingerprint. If nil, TLS uses normal hostname and CA verification.
+	VerifyCertificate func(fingerprint string) error
+	// RequireVeNCrypt rejects legacy security modes, even if offered.
+	RequireVeNCrypt bool
 	// Quality is one of "balanced" (default), "quality" or "bandwidth" —
 	// see qualityPresetLevels in types.go for exactly what each one asks
 	// the server for. An empty/unrecognized value behaves like "balanced".
@@ -161,6 +160,10 @@ func (c *Client) statsLoop(done <-chan struct{}) {
 // ServerInit, and the initial SetPixelFormat/SetEncodings. The returned
 // Client is ready for Run.
 func Dial(ctx context.Context, addr string, opts DialOptions) (*Client, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("rfb: invalid address: %w", err)
+	}
 	dialer := net.Dialer{Timeout: opts.DialTimeout}
 	dialStart := time.Now()
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
@@ -188,7 +191,9 @@ func Dial(ctx context.Context, addr string, opts DialOptions) (*Client, error) {
 	}
 	c.r = bufio.NewReaderSize(countingConn{Conn: conn, n: &c.bytesIn, wait: &c.readWait}, 64*1024)
 
-	if err := c.handshake(opts.Username, opts.Password); err != nil {
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if err := c.handshake(ctx, host, opts); err != nil {
 		conn.Close()
 		return nil, err
 	}
